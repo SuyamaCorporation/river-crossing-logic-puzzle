@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>川渡り 論理 パズル</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0a1628; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; }
+  .glass { background: rgba(255,255,255,0.06); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.12); }
+
+  .river-scene { position: relative; height: 200px; border-radius: 16px; overflow: hidden; }
+  .river-bg { position: absolute; inset: 0; background: linear-gradient(to bottom, #1e3a5f, #0e2a4f); }
+  .river-water {
+    position: absolute; left: 35%; right: 35%; top: 0; bottom: 0;
+    background: linear-gradient(135deg, #1d6fa4, #0d4f7a, #1d6fa4);
+    animation: ripple 3s linear infinite;
+  }
+  @keyframes ripple {
+    0% { background-position: 0 0; }
+    100% { background-position: 100px 0; }
+  }
+  .river-bank-left { position: absolute; left: 0; width: 36%; top: 0; bottom: 0; background: #2d5a27; }
+  .river-bank-right { position: absolute; right: 0; width: 36%; top: 0; bottom: 0; background: #2d5a27; }
+  .river-bank-left::after, .river-bank-right::before {
+    content:''; position:absolute; top:0; bottom:0; width:12px;
+    background: linear-gradient(to right, #2d5a27, transparent);
+  }
+  .river-bank-right::before { left:0; background: linear-gradient(to right, transparent, #2d5a27); }
+  .river-bank-left::after { right:0; }
+
+  .bank-label { position: absolute; top: 8px; font-size: 0.7rem; color: #86efac; font-weight: bold; }
+  #bank-label-left { left: 8px; }
+  #bank-label-right { right: 8px; text-align:right; }
+
+  .char-slot { position: absolute; bottom: 10px; display:flex; flex-direction:column; align-items:center; gap: 2px; cursor: pointer; transition: all 0.2s; user-select:none; }
+  .char-slot:hover { transform: scale(1.1); }
+  .char-slot .emoji { font-size: 1.8rem; }
+  .char-slot .name { font-size: 0.6rem; color: #d1fae5; }
+  .char-slot.in-boat { opacity: 0.4; pointer-events: none; }
+  .char-slot.selected { filter: drop-shadow(0 0 8px #fbbf24); }
+
+  .boat {
+    position: absolute; bottom: 15px;
+    width: 64px; height: 36px;
+    background: #92400e;
+    border-radius: 0 0 50% 50% / 0 0 30px 30px;
+    transition: left 1.5s cubic-bezier(0.45,0,0.55,1);
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+    font-size: 1.5rem;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+  }
+  .boat::before {
+    content: ''; position: absolute; top: -8px; left: 10px; right: 10px;
+    height: 10px; background: #b45309; border-radius: 50% 50% 0 0;
+  }
+
+  .history-item { font-size: 0.75rem; padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.05); }
+  .danger-flash { animation: dangerFlash 0.5s ease; }
+  @keyframes dangerFlash { 0%,100%{background:transparent} 50%{background:rgba(239,68,68,0.3)} }
+
+  .entity-card { border: 2px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 8px 12px; cursor: pointer; transition: all 0.2s; text-align: center; }
+  .entity-card:hover { border-color: #fbbf24; background: rgba(251,191,36,0.1); }
+  .entity-card.selected { border-color: #fbbf24; background: rgba(251,191,36,0.15); box-shadow: 0 0 12px rgba(251,191,36,0.3); }
+  .entity-card.gone { opacity: 0.3; pointer-events: none; }
+
+  .win-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.8); z-index:50; align-items:center; justify-content:center; }
+  .win-overlay.show { display:flex; }
+
+  .puzzle-selector button { padding: 6px 14px; border-radius: 8px; font-size: 0.8rem; font-weight: 600; transition: all 0.15s; }
+  .puzzle-selector button.active { background: #2563eb; color: white; }
+  .puzzle-selector button:not(.active) { background: rgba(255,255,255,0.1); color: #94a3b8; }
+</style>
+</head>
+<body class="min-h-screen p-4">
+
+<div class="max-w-2xl mx-auto">
+  <div class="text-center mb-4">
+    <h1 class="text-3xl font-bold text-blue-400 mb-1">⛵ 川渡りパズル</h1>
+    <p class="text-gray-400 text-sm">全員を安全に川の向こう岸へ渡そう</p>
+  </div>
+
+  <!-- Puzzle selector -->
+  <div class="puzzle-selector flex gap-2 mb-4 justify-center">
+    <button id="btn-farmer" class="active" onclick="loadPuzzle('farmer')">🧑‍🌾 農夫のジレンマ</button>
+    <button id="btn-mission" onclick="loadPuzzle('missionary')">⛪ 宣教師と食人族</button>
+  </div>
+
+  <!-- Stats -->
+  <div class="glass rounded-xl p-3 mb-4 flex items-center justify-between">
+    <div class="text-sm text-gray-400">手数: <span id="moveCount" class="text-white font-bold text-lg">0</span></div>
+    <div class="text-sm text-gray-400">最低手数: <span id="minMoves" class="text-yellow-400 font-bold text-lg">7</span></div>
+    <button onclick="undo()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">↩ 元に戻す</button>
+    <button onclick="resetGame()" class="bg-red-900 hover:bg-red-800 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">🔄 リセット</button>
+  </div>
+
+  <!-- River Scene -->
+  <div class="river-scene mb-4 glass">
+    <div class="river-bg"></div>
+    <div class="river-bank-left"></div>
+    <div class="river-water"></div>
+    <div class="river-bank-right"></div>
+    <div class="bank-label" id="bank-label-left">左岸 ← 出発</div>
+    <div class="bank-label" id="bank-label-right">右岸 → 目標</div>
+    <div id="leftChars"></div>
+    <div id="rightChars"></div>
+    <div id="boat" class="boat" style="left:2%">⛵</div>
+  </div>
+
+  <!-- Boat area -->
+  <div class="glass rounded-xl p-4 mb-4">
+    <div class="text-sm text-gray-400 mb-2 font-semibold">ボート上</div>
+    <div class="flex items-center gap-4">
+      <div id="boatContents" class="flex gap-4 min-h-12 items-center flex-1">
+        <span class="text-gray-600 text-sm italic">空</span>
+      </div>
+      <button onclick="crossRiver()" id="crossBtn" class="bg-blue-700 hover:bg-blue-600 disabled:opacity-40 disabled:pointer-events-none px-5 py-2.5 rounded-xl font-bold transition-all text-sm">
+        ⛵ 渡る
+      </button>
+    </div>
+  </div>
+
+  <!-- Entity cards -->
+  <div class="glass rounded-xl p-4 mb-4">
+    <div class="text-sm text-gray-400 mb-3 font-semibold">クリックしてボートに乗せる（ボートには農夫+1名まで）</div>
+    <div id="entityCards" class="flex flex-wrap gap-2"></div>
+  </div>
+
+  <!-- Rule reminder -->
+  <div id="ruleBox" class="glass rounded-xl p-3 mb-4 text-xs text-gray-400"></div>
+
+  <!-- History -->
+  <div class="glass rounded-xl p-4">
+    <div class="text-sm font-semibold text-gray-400 mb-2">行動履歴</div>
+    <div id="history" class="space-y-1 max-h-32 overflow-y-auto"></div>
+  </div>
+</div>
+
+<div id="dangerAlert" class="hidden fixed top-4 left-1/2 -translate-x-1/2 bg-red-700 text-white px-6 py-3 rounded-xl font-bold z-40 text-center">
+  ⚠️ <span id="dangerMsg"></span>
+</div>
+
+<div id="winOverlay" class="win-overlay" onclick="this.classList.remove('show')">
+  <div class="glass rounded-3xl p-10 text-center" style="border-color:rgba(59,130,246,0.4)">
+    <div class="text-6xl mb-3">🎊</div>
+    <div class="text-2xl font-bold text-blue-300 mb-2">全員渡河成功！</div>
+    <div class="text-gray-400 mb-1" id="winMoves"></div>
+    <div class="text-gray-400 mb-5" id="winEfficiency"></div>
+    <button class="bg-blue-700 hover:bg-blue-600 px-8 py-3 rounded-xl font-bold text-lg transition-all" onclick="resetGame();document.getElementById('winOverlay').classList.remove('show')">もう一度</button>
+  </div>
+</div>
+
+<script>
+// Puzzle definitions
+const PUZZLES = {
+  farmer: {
+    name: 'farmer',
+    minMoves: 7,
+    entities: [
+      { id: 'farmer', emoji: '🧑‍🌾', name: '農夫', isBoatman: true },
+      { id: 'fox', emoji: '🦊', name: 'キツネ' },
+      { id: 'chicken', emoji: '🐔', name: 'ニワトリ' },
+      { id: 'grain', emoji: '🌾', name: '穀物' }
+    ],
+    // Returns true if state is dangerous (farmer not present)
+    isDanger: (left, right, boatSide) => {
+      const relevant = boatSide === 'left' ? right : left;
+      // fox + chicken without farmer
+      if (relevant.includes('fox') && relevant.includes('chicken')) return 'キツネがニワトリを食べてしまう！';
+      // chicken + grain without farmer
+      if (relevant.includes('chicken') && relevant.includes('grain')) return 'ニワトリが穀物を食べてしまう！';
+      return null;
+    },
+    ruleText: '🦊キツネとニワトリだけにしてはいけない | 🐔ニワトリと穀物だけにしてはいけない | 農夫は一度に1つしか連れられない',
+    boatCapacity: 1 // besides farmer
+  },
+  missionary: {
+    name: 'missionary',
+    minMoves: 11,
+    entities: [
+      { id: 'm1', emoji: '✝️', name: '宣教師1', group: 'M' },
+      { id: 'm2', emoji: '✝️', name: '宣教師2', group: 'M' },
+      { id: 'm3', emoji: '✝️', name: '宣教師3', group: 'M' },
+      { id: 'c1', emoji: '💀', name: '食人族1', group: 'C' },
+      { id: 'c2', emoji: '💀', name: '食人族2', group: 'C' },
+      { id: 'c3', emoji: '💀', name: '食人族3', group: 'C' }
+    ],
+    isDanger: (left, right, boatSide) => {
+      for (const side of [left, right]) {
+        const ms = side.filter(id => id.startsWith('m')).length;
+        const cs = side.filter(id => id.startsWith('c')).length;
+        if (ms > 0 && cs > ms) return `一方の岸で食人族(${cs})が宣教師(${ms})を上回った！`;
+      }
+      return null;
+    },
+    ruleText: '宣教師3・食人族3 | ボートに2名まで | 食人族が宣教師より多い岸があってはならない（宣教師が0の場合は除く）',
+    boatCapacity: 2 // total on boat
+  }
+};
+
+let currentPuzzle = null;
+let state = {};
+let history = [];
+let moveCount = 0;
+let boatOnRight = false;
+let boatPassengers = [];
+let animating = false;
+
+function loadPuzzle(name) {
+  currentPuzzle = PUZZLES[name];
+  document.querySelectorAll('.puzzle-selector button').forEach(b => b.classList.remove('active'));
+  document.getElementById(`btn-${name==='farmer'?'farmer':'mission'}`).classList.add('active');
+  document.getElementById('ruleBox').textContent = currentPuzzle.ruleText;
+  document.getElementById('minMoves').textContent = currentPuzzle.minMoves;
+  resetGame();
+}
+
+function resetGame() {
+  state = {
+    left: currentPuzzle.entities.map(e => e.id),
+    right: [],
+    boat: 'left'
+  };
+  history = [];
+  moveCount = 0;
+  boatOnRight = false;
+  boatPassengers = [];
+  document.getElementById('moveCount').textContent = 0;
+  document.getElementById('history').innerHTML = '';
+  document.getElementById('boat').style.left = '2%';
+  renderAll();
+}
+
+function getEntity(id) { return currentPuzzle.entities.find(e => e.id === id); }
+
+function renderAll() {
+  const p = currentPuzzle;
+
+  // Render entity cards
+  const cards = document.getElementById('entityCards');
+  cards.innerHTML = '';
+  const boatSide = boatOnRight ? 'right' : 'left';
+  const sideEntities = state[boatSide];
+
+  p.entities.forEach(e => {
+    const div = document.createElement('div');
+    div.className = 'entity-card';
+    div.id = `card-${e.id}`;
+    div.innerHTML = `<div class="text-2xl">${e.emoji}</div><div class="text-xs mt-1">${e.name}</div>`;
+
+    const onCurrentSide = sideEntities.includes(e.id);
+    const inBoat = boatPassengers.includes(e.id);
+    const isFarmer = e.isBoatman;
+
+    if (!onCurrentSide || isFarmer) {
+      div.classList.add('gone');
+    } else if (inBoat) {
+      div.classList.add('selected');
+      div.onclick = () => removeFromBoat(e.id);
+    } else {
+      div.onclick = () => addToBoat(e.id);
+    }
+    cards.appendChild(div);
+  });
+
+  // Render boat contents
+  const boatDiv = document.getElementById('boatContents');
+  if (boatPassengers.length === 0) {
+    boatDiv.innerHTML = '<span class="text-gray-600 text-sm italic">空（農夫のみ）</span>';
+  } else {
+    boatDiv.innerHTML = boatPassengers.map(id => {
+      const e = getEntity(id);
+      return `<div class="text-center cursor-pointer" onclick="removeFromBoat('${id}')" title="クリックで降ろす"><div class="text-3xl">${e.emoji}</div><div class="text-xs text-gray-400">${e.name}</div></div>`;
+    }).join('');
+  }
+
+  // Find farmer
+  const farmer = p.entities.find(e => e.isBoatman || e.group === 'M');
+  const farmerEmoji = p.name === 'farmer' ? '🧑‍🌾' : '';
+
+  // Render scene characters
+  renderSideChars('left', state.left);
+  renderSideChars('right', state.right);
+}
+
+function renderSideChars(side, ids) {
+  const container = document.getElementById(`${side}Chars`);
+  container.innerHTML = '';
+  const p = currentPuzzle;
+  const xBase = side === 'left' ? 2 : 64;
+
+  ids.forEach((id, i) => {
+    const e = getEntity(id);
+    if (!e) return;
+    const div = document.createElement('div');
+    div.className = 'char-slot';
+    div.style.cssText = `position:absolute; bottom:${10 + Math.floor(i/4)*60}px; left:${xBase + (i%4)*8}%`;
+    div.innerHTML = `<div class="emoji">${e.emoji}</div><div class="name">${e.name}</div>`;
+    container.appendChild(div);
+  });
+}
+
+function addToBoat(id) {
+  if (animating) return;
+  const cap = currentPuzzle.boatCapacity;
+  if (boatPassengers.length >= cap) return;
+  if (boatPassengers.includes(id)) return;
+  boatPassengers.push(id);
+  renderAll();
+}
+
+function removeFromBoat(id) {
+  boatPassengers = boatPassengers.filter(x => x !== id);
+  renderAll();
+}
+
+function crossRiver() {
+  if (animating) return;
+  animating = true;
+
+  const boatSide = boatOnRight ? 'right' : 'left';
+  const targetSide = boatOnRight ? 'left' : 'right';
+
+  // Farmer (boatman) is always on the boat
+  const farmerEntity = currentPuzzle.entities.find(e => e.isBoatman);
+  const boatAll = farmerEntity
+    ? [farmerEntity.id, ...boatPassengers]
+    : boatPassengers;
+
+  // Move boat visually
+  const boat = document.getElementById('boat');
+  if (boatOnRight) {
+    boat.style.left = '2%';
+  } else {
+    boat.style.left = '62%';
+  }
+
+  setTimeout(() => {
+    // Move entities
+    boatAll.forEach(id => {
+      state[boatSide] = state[boatSide].filter(x => x !== id);
+      if (!state[targetSide].includes(id)) state[targetSide].push(id);
+    });
+
+    boatOnRight = !boatOnRight;
+    moveCount++;
+    document.getElementById('moveCount').textContent = moveCount;
+
+    // Check danger
+    const remainLeft = farmerEntity ? state.left.filter(id => id !== farmerEntity.id) : state.left;
+    const remainRight = farmerEntity ? state.right.filter(id => id !== farmerEntity.id) : state.right;
+    const danger = currentPuzzle.isDanger(state.left, state.right, boatOnRight ? 'right' : 'left');
+
+    // Log
+    const dir = boatOnRight ? '→' : '←';
+    const names = boatAll.map(id => getEntity(id)?.name || id).join(', ');
+    addHistory(`${dir} ${names}`);
+
+    const snapshot = { left: [...state.left], right: [...state.right], boatOnRight, moveCount };
+    history.push(snapshot);
+
+    boatPassengers = [];
+
+    if (danger) {
+      showDanger(danger);
+      // Undo
+      setTimeout(() => undoLast(), 1500);
+    } else if (checkWin()) {
+      // win
+    }
+
+    animating = false;
+    renderAll();
+  }, 1600);
+}
+
+function checkWin() {
+  const allIds = currentPuzzle.entities.map(e => e.id);
+  const allOnRight = allIds.every(id => state.right.includes(id));
+  if (allOnRight) {
+    setTimeout(() => {
+      document.getElementById('winMoves').textContent = `使った手数: ${moveCount}`;
+      const opt = currentPuzzle.minMoves;
+      document.getElementById('winEfficiency').textContent = moveCount <= opt ? '🏆 最小手数でクリア！' : `最小 ${opt} 手（あなた: ${moveCount} 手）`;
+      document.getElementById('winOverlay').classList.add('show');
+    }, 300);
+    return true;
+  }
+  return false;
+}
+
+function showDanger(msg) {
+  const el = document.getElementById('dangerAlert');
+  document.getElementById('dangerMsg').textContent = msg;
+  el.classList.remove('hidden');
+  document.body.classList.add('danger-flash');
+  setTimeout(() => { el.classList.add('hidden'); document.body.classList.remove('danger-flash'); }, 2000);
+}
+
+function undo() {
+  if (history.length <= 1) { resetGame(); return; }
+  undoLast();
+}
+
+function undoLast() {
+  history.pop();
+  if (history.length === 0) { resetGame(); return; }
+  const prev = history[history.length-1];
+  state.left = [...prev.left];
+  state.right = [...prev.right];
+  boatOnRight = prev.boatOnRight;
+  moveCount = prev.moveCount;
+  boatPassengers = [];
+  document.getElementById('moveCount').textContent = moveCount;
+  const boat = document.getElementById('boat');
+  boat.style.left = boatOnRight ? '62%' : '2%';
+
+  const histEl = document.getElementById('history');
+  if (histEl.firstChild) histEl.removeChild(histEl.firstChild);
+  renderAll();
+}
+
+function addHistory(text) {
+  const div = document.createElement('div');
+  div.className = 'history-item text-gray-300';
+  div.textContent = `${moveCount}. ${text}`;
+  const h = document.getElementById('history');
+  h.insertBefore(div, h.firstChild);
+}
+
+loadPuzzle('farmer');
+</script>
+</body>
+</html>
